@@ -202,6 +202,16 @@ if ~isfinite(s_lim) || s_lim == 0
 s_lim = 1;
 end
 
+% Normalise signals to [0, 1] for display in Panel C.
+% Shift so minimum = 0, then scale so maximum = 1.
+% This makes the y-axis simply [0, 1] with ticks at 0 and 1.
+s_int_min = nanmin(s_interior);  s_int_max = nanmax(s_interior);
+s_thr_min = nanmin(s_thresh);    s_thr_max = nanmax(s_thresh);
+
+s_interior_n = (s_interior - s_int_min) / max(s_int_max - s_int_min, eps_reg);
+s_thresh_n   = (s_thresh   - s_thr_min) / max(s_thr_max - s_thr_min, eps_reg);
+% NaN positions preserved automatically
+
 % Use robust color limit so one high-density frame does not flatten the rest.
 rho_color_max = prctile(rho_s(:), 99.5);
 rho_color_max = max(rho_color_max, c * 1.5);
@@ -227,12 +237,12 @@ ftsz_legend = 12;
 ftsz_panel  = 24;
 ftsz_super  = 15;
 
-col_interior = [0.10 0.45 0.75];
-col_thresh   = [0.85 0.15 0.10];
+col_interior = [0.05 0.05 0.05];   % black
+col_thresh   = [0.85 0.15 0.10];   % red
 col_zero     = [0.70 0.70 0.70];
 col_contour  = [0.05 0.05 0.05];
 
-density_cmap = parula(256);
+density_cmap = gray(256);   % greyscale for Panel B
 
 % =========================================================================
 % 8. RENDER LOOP
@@ -261,8 +271,8 @@ for ww = 1:n_wins
     all_pc1_in = [all_pc1_in; pc1_c(ci)']; %#ok<AGROW>
 end
 if ~isempty(all_pc1_in)
-    pb_pad1 = (max(all_pc1_in)-min(all_pc1_in))*0.15;
-    pb_pad2 = (max(all_pc2_in)-min(all_pc2_in))*0.15;
+    pb_pad1 = (max(all_pc1_in)-min(all_pc1_in))*0.05;
+    pb_pad2 = (max(all_pc2_in)-min(all_pc2_in))*0.05;
     ax_b_xlim = [min(all_pc1_in)-pb_pad1, max(all_pc1_in)+pb_pad1];
     ax_b_ylim = [min(all_pc2_in)-pb_pad2, max(all_pc2_in)+pb_pad2];
 else
@@ -277,7 +287,7 @@ end
 %   right col:  x = 0.53,  width = 0.38
 %   gap between rows is 0.09 — enough for C title + B xlabel to coexist
 ax_top_bot  = 0.44;   ax_top_h = 0.50;
-ax_bot_bot  = 0.06;   ax_bot_h = 0.27;
+ax_bot_bot  = 0.10;   ax_bot_h = 0.25;
 ax_left_x   = 0.05;   ax_right_x = 0.53;
 ax_col_w    = 0.38;
 
@@ -291,24 +301,31 @@ for w = 1:n_wins
     ki     = w - 1;
 
     % ------------------------------------------------------------------
-    % Panel A  (top-left): raw fluorescence
+    % Panel A  (top-left): raw fluorescence, normalised 0-1, white bg
     % ------------------------------------------------------------------
     ax_a = axes(fig, 'Position', [ax_left_x ax_top_bot ax_col_w ax_top_h]);
 
-    tc_frame  = t_centres(w);
-    raw_frame = double(movie_dff(:, :, tc_frame));
-
-    % NaN pixels outside ROI so they render as axes background (white)
-    raw_display = raw_frame;
+    tc_frame    = t_centres(w);
+    raw_display = double(movie_dff(:, :, tc_frame));
     raw_display(nan_mask_2d == 1) = NaN;
 
-    imagesc(ax_a, raw_display, [dff_lo, dff_hi]);
+    % Normalise dF to [0,1] for display
+    raw_n = (raw_display - dff_lo) / (dff_hi - dff_lo);
+    raw_n = max(0, min(1, raw_n));   % clamp
+    raw_n(nan_mask_2d == 1) = NaN;  % restore NaN outside ROI
+
+    h_img_a = imagesc(ax_a, raw_n, [0 1]);
     colormap(ax_a, gray(256));
     axis(ax_a, 'image');
     set(ax_a, 'YDir', 'normal', 'XTick', [], 'YTick', [], 'Color', 'w');
+
+    % Make outside-ROI pixels fully transparent so the white axes
+    % background shows through — same technique as Panel B.
+    alpha_a = double(nan_mask_2d == 0);   % 1 = inside ROI, 0 = outside
+    set(h_img_a, 'AlphaData', alpha_a);
+
     hold(ax_a, 'on');
 
-    % Area labels at centroids
     for ar = 1:6
         ar_mask = (map_display == ar);
         if ~any(ar_mask(:)), continue; end
@@ -319,15 +336,15 @@ for w = 1:n_wins
              'Interpreter', 'none');
     end
 
-    title(ax_a, sprintf('Fluorescence (dF)   t = %.1f s', t_now), ...
-          'FontSize', ftsz_title, 'FontWeight', 'bold', 'Interpreter', 'none');
-
+    % No title
     cb_a = colorbar(ax_a, 'Location', 'eastoutside');
-    cb_a.Label.String      = 'dF (a.u.)';
+    cb_a.Label.String      = 'dF';
     cb_a.Label.FontSize    = ftsz_label - 2;
     cb_a.Label.FontWeight  = 'bold';
     cb_a.Label.Interpreter = 'none';
     cb_a.FontSize          = ftsz_tick - 1;
+    cb_a.Ticks             = [0 1];
+    cb_a.TickLabels        = {'0','1'};
 
     set(ax_a, 'FontSize', ftsz_tick, 'Box', 'on', 'LineWidth', 1.2, ...
               'XColor', [0.1 0.1 0.1], 'YColor', [0.1 0.1 0.1]);
@@ -337,61 +354,75 @@ for w = 1:n_wins
         'EdgeColor', 'none', 'Color', 'k');
 
     % ------------------------------------------------------------------
-    % Panel B  (top-right): probability density, cropped tight
+    % Panel B  (top-right): probability density, normalised 0-1, grey
     % ------------------------------------------------------------------
     ax_b = axes(fig, 'Position', [ax_right_x ax_top_bot ax_col_w ax_top_h]);
     hold(ax_b, 'on');
 
+    % Normalise density to [0,1] across the full recording range
     rho_display = rho_w;
     rho_display(~mask_w) = NaN;
+    rho_n = (rho_display - c) / max(rho_color_max - c, eps_reg);
+    rho_n = max(0, min(1, rho_n));
+    rho_n(~mask_w) = NaN;
 
-    h_img = imagesc(ax_b, pc1_c, pc2_c, rho_display);
+    % Normalise PC coordinates to [0,1] for display
+    % using the fixed crop limits so axes are stable across frames
+    pc1_n = (pc1_c - ax_b_xlim(1)) / (ax_b_xlim(2) - ax_b_xlim(1));
+    pc2_n = (pc2_c - ax_b_ylim(1)) / (ax_b_ylim(2) - ax_b_ylim(1));
+
+    h_img = imagesc(ax_b, pc1_n, pc2_n, rho_n, [0 1]);
     set(ax_b, 'YDir', 'normal', 'Color', 'w');
     colormap(ax_b, density_cmap);
-    clim(ax_b, [c rho_color_max]);
     set(h_img, 'AlphaData', double(mask_w));
 
     if max(rho_w(:)) > c
-        contour(ax_b, pc1_c, pc2_c, rho_w, [c c], '-', ...
+        % Rescale contour coordinates to [0,1] space
+        [~, hc] = contour(ax_b, pc1_n, pc2_n, rho_w, [c c], '-', ...
                 'LineColor', col_contour, 'LineWidth', 2.8);
     end
 
-    xlim(ax_b, ax_b_xlim);
-    ylim(ax_b, ax_b_ylim);
+    xlim(ax_b, [0 1]);
+    ylim(ax_b, [0 1]);
 
     xlabel(ax_b, 'PC1', 'FontSize', ftsz_label, 'FontWeight', 'bold');
     ylabel(ax_b, 'PC2', 'FontSize', ftsz_label, 'FontWeight', 'bold');
-    title(ax_b, sprintf('Probability density   t = %.1f s', t_now), ...
-          'FontSize', ftsz_title, 'FontWeight', 'bold', 'Interpreter', 'none');
+    % No title
 
     cb_b = colorbar(ax_b, 'Location', 'eastoutside');
-    cb_b.Label.String      = 'Probability density';
+    cb_b.Label.String      = 'Density';
     cb_b.Label.FontSize    = ftsz_label - 2;
     cb_b.Label.FontWeight  = 'bold';
     cb_b.Label.Interpreter = 'none';
     cb_b.FontSize          = ftsz_tick - 1;
+    cb_b.Ticks             = [0 1];
+    cb_b.TickLabels        = {'0','1'};
 
     set(ax_b, 'FontSize', ftsz_tick, 'FontWeight', 'bold', 'Box', 'on', ...
               'XColor', [0.1 0.1 0.1], 'YColor', [0.1 0.1 0.1], ...
-              'LineWidth', 1.2, 'TickLength', [0.012 0.012], 'TickDir', 'out');
+              'LineWidth', 1.2, 'TickLength', [0.012 0.012], 'TickDir', 'out', ...
+              'XTick', [0 1], 'XTickLabel', {'0','1'}, ...
+              'YTick', [0 1], 'YTickLabel', {'0','1'});
 
     annotation(fig, 'textbox', [ax_right_x-0.04 ax_top_bot+ax_top_h-0.02 0.04 0.05], ...
         'String', 'B', 'FontSize', ftsz_panel, 'FontWeight', 'bold', ...
         'EdgeColor', 'none', 'Color', 'k');
 
     % ------------------------------------------------------------------
-    % Panel C  (bottom, full width): Reynolds decomposition
+    % Panel C  (bottom, full width): normalised Reynolds decomposition
+    % Both signals normalised to [0,1] independently.
+    % y-axis ticks only at 0 and 1. Legend bottom-centre.
     % ------------------------------------------------------------------
     ax_c = axes(fig, 'Position', [ax_left_x ax_bot_bot 0.86 ax_bot_h]);
     hold(ax_c, 'on');
 
-    % Ghost traces
-    h_g1 = plot(ax_c, t_int, s_interior, '-', 'Color', [col_interior 0.15], 'LineWidth', 0.9);
+    % Ghost traces of full normalised signals (faint)
+    h_g1 = plot(ax_c, t_int, s_interior_n, '-', 'Color', [col_interior 0.15], 'LineWidth', 0.9);
     h_g1.HandleVisibility = 'off';
-    h_g2 = plot(ax_c, t_int, s_thresh,   '-', 'Color', [col_thresh   0.15], 'LineWidth', 0.9);
+    h_g2 = plot(ax_c, t_int, s_thresh_n,   '-', 'Color', [col_thresh   0.15], 'LineWidth', 0.9);
     h_g2.HandleVisibility = 'off';
 
-    % Legend anchor handles (NaN, always present)
+    % Legend anchor handles
     h_int = plot(ax_c, NaN, NaN, '-', 'Color', col_interior, 'LineWidth', 3.0);
     h_thr = plot(ax_c, NaN, NaN, '-', 'Color', col_thresh,   'LineWidth', 3.0);
 
@@ -399,53 +430,58 @@ for w = 1:n_wins
         i_end  = min(ki, n_int);
         t_plot = t_int(1:i_end);
 
-        h1 = plot(ax_c, t_plot, s_interior(1:i_end), '-', 'Color', col_interior, 'LineWidth', 3.0);
+        h1 = plot(ax_c, t_plot, s_interior_n(1:i_end), '-', 'Color', col_interior, 'LineWidth', 3.0);
         h1.HandleVisibility = 'off';
-        h2 = plot(ax_c, t_plot, s_thresh(1:i_end),   '-', 'Color', col_thresh,   'LineWidth', 3.0);
+        h2 = plot(ax_c, t_plot, s_thresh_n(1:i_end),   '-', 'Color', col_thresh,   'LineWidth', 3.0);
         h2.HandleVisibility = 'off';
 
         hl = xline(ax_c, t_now, '--', 'Color', [0.45 0.45 0.45], 'LineWidth', 1.4);
         hl.HandleVisibility = 'off';
 
-        if ki <= n_int && isfinite(s_interior(ki))
-            hd1 = plot(ax_c, t_int(ki), s_interior(ki), 'o', ...
+        if ki <= n_int && isfinite(s_interior_n(ki))
+            hd1 = plot(ax_c, t_int(ki), s_interior_n(ki), 'o', ...
                 'MarkerSize', 9, 'MarkerFaceColor', col_interior, ...
                 'MarkerEdgeColor', 'w', 'LineWidth', 1.5);
             hd1.HandleVisibility = 'off';
         end
-        if ki <= n_int && isfinite(s_thresh(ki))
-            hd2 = plot(ax_c, t_int(ki), s_thresh(ki), 'o', ...
+        if ki <= n_int && isfinite(s_thresh_n(ki))
+            hd2 = plot(ax_c, t_int(ki), s_thresh_n(ki), 'o', ...
                 'MarkerSize', 9, 'MarkerFaceColor', col_thresh, ...
                 'MarkerEdgeColor', 'w', 'LineWidth', 1.5);
             hd2.HandleVisibility = 'off';
         end
     end
 
-    hz = yline(ax_c, 0, '-', 'Color', col_zero, 'LineWidth', 1.2);
+    % Zero-reference line at 0 (not 0.5, since signals are independently normalised)
+    hz = yline(ax_c, 0, '-', 'Color', col_zero, 'LineWidth', 1.0);
     hz.HandleVisibility = 'off';
 
-    xlabel(ax_c, 'Time (s)',              'FontSize', ftsz_label, 'FontWeight', 'bold');
-    ylabel(ax_c, 'Entropy-rate density', 'FontSize', ftsz_label, 'FontWeight', 'bold');
-    % No title on Panel C — would overlap Panel B xlabel.
-    % Instead label with bold text inside the axes top-left.
-    text(ax_c, t_win_sec(1) + diff([t_win_sec(1) t_win_sec(end)])*0.01, ...
-               s_lim * 0.88, 'Reynolds decomposition', ...
-         'FontSize', ftsz_title, 'FontWeight', 'bold', ...
-         'VerticalAlignment', 'top', 'Interpreter', 'none', 'Color', 'k');
+    xlabel(ax_c, 'Time (s)',         'FontSize', ftsz_label, 'FontWeight', 'bold');
+    ylabel(ax_c, 'ent. dens. rate', 'FontSize', ftsz_label, 'FontWeight', 'bold');
 
-    ylim(ax_c, [-s_lim, s_lim]);
+    % % In-axes label (no title to avoid overlap)
+    % text(ax_c, t_win_sec(1) + diff([t_win_sec(1) t_win_sec(end)])*0.01, ...
+    %            0.92, 'Reynolds decomposition', ...
+    %      'FontSize', ftsz_title, 'FontWeight', 'bold', ...
+    %      'VerticalAlignment', 'top', 'Interpreter', 'none', 'Color', 'k');
+
+    % y-axis: [0 1] with ticks only at 0 and 1
+    ylim(ax_c, [-0.08, 1.08]);
     xlim(ax_c, [t_win_sec(1), t_win_sec(end)]);
 
     set(ax_c, 'FontSize', ftsz_tick, 'FontWeight', 'bold', 'Box', 'on', ...
               'Color', 'w', 'XColor', [0.1 0.1 0.1], 'YColor', [0.1 0.1 0.1], ...
               'GridColor', [0.88 0.88 0.88], 'GridAlpha', 0.5, ...
-              'LineWidth', 1.2, 'TickLength', [0.008 0.008], 'TickDir', 'out');
+              'LineWidth', 1.2, 'TickLength', [0.008 0.008], 'TickDir', 'out', ...
+              'YTick', [0 1], 'YTickLabel', {'0','1'});
     grid(ax_c, 'on');
 
+    % Legend at bottom centre of Panel C
     leg = legend(ax_c, [h_int, h_thr], ...
-        {'s_{interior}   interior term', 's_{thresh}   boundary-motion term'}, ...
-        'FontSize', ftsz_legend, 'Location', 'northeast', ...
-        'Box', 'on', 'Color', 'w', 'EdgeColor', [0.75 0.75 0.75]);
+        {'int.', 'thresh.'}, ...
+        'FontSize', ftsz_legend, 'Location', 'south', ...
+        'Box', 'on', 'Color', 'w', 'EdgeColor', [0.75 0.75 0.75], ...
+        'Orientation', 'horizontal');
     leg.ItemTokenSize = [22 8];
 
     annotation(fig, 'textbox', [ax_left_x-0.04 ax_bot_bot+ax_bot_h-0.01 0.04 0.05], ...
@@ -453,12 +489,10 @@ for w = 1:n_wins
         'EdgeColor', 'none', 'Color', 'k');
 
     % ------------------------------------------------------------------
-    % Super-title
+    % Super-title: just frame number
     % ------------------------------------------------------------------
     annotation(fig, 'textbox', [0.04 0.962 0.92 0.034], ...
-        'String', sprintf( ...
-            'Mouse M%d   |   threshold = %.0f%% of mean peak   |   full window = %.0f s   |   frame %d/%d', ...
-            movie_mouse_id, 100*movie_c_frac, 2*movie_win_sec, w, n_wins), ...
+        'String', sprintf('Frame %d / %d', w, n_wins), ...
         'FontSize', ftsz_super, 'FontWeight', 'bold', ...
         'HorizontalAlignment', 'center', 'VerticalAlignment', 'middle', ...
         'EdgeColor', 'none', 'BackgroundColor', 'none', ...
